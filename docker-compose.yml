@@ -1,0 +1,46 @@
+services:
+  # Broker do Sprint 2: as agencias ainda dependem dele para subir.
+  rabbitmq:
+    image: rabbitmq:3-management
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+  agencia-0:
+    build: ./agencia
+    depends_on: &depende
+      rabbitmq:
+        condition: service_healthy
+    environment: &comum
+      AGENCIA_ID: "0"
+      TOKEN_INTERNO: ${TOKEN_INTERNO:?defina TOKEN_INTERNO no arquivo .env}
+      RABBITMQ_URL: amqp://rabbitmq
+      PORTA_BASE: "4000"
+      AGENCIAS_HOSTS: agencia-0,agencia-1,agencia-2
+    ports: ["4000:4000"]
+    volumes: ["dados-0:/dados"]
+    restart: on-failure
+  agencia-1:
+    build: ./agencia
+    depends_on: *depende
+    environment:
+      <<: *comum
+      AGENCIA_ID: "1"
+    ports: ["4001:4001"]
+    volumes: ["dados-1:/dados"]
+    restart: on-failure
+  agencia-2:
+    build: ./agencia
+    depends_on: *depende
+    environment:
+      <<: *comum
+      AGENCIA_ID: "2"
+    ports: ["4002:4002"]
+    volumes: ["dados-2:/dados"]
+    restart: on-failure
+
+volumes:
+  dados-0:
+  dados-1:
+  dados-2:

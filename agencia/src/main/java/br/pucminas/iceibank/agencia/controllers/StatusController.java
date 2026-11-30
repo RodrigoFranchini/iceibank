@@ -7,19 +7,19 @@ import org.springframework.web.bind.annotation.RestController;
 
 import br.pucminas.iceibank.agencia.config.AgenciaProperties;
 import br.pucminas.iceibank.agencia.service.RelogioVetorial;
-import br.pucminas.iceibank.agencia.store.ContaStore;
+import br.pucminas.iceibank.agencia.store.EstadoDuravel;
 
 @RestController
 public class StatusController {
 
     private final AgenciaProperties agenciaProperties;
     private final RelogioVetorial relogio;
-    private final ContaStore contaStore;
+    private final EstadoDuravel estado;
 
-    public StatusController(AgenciaProperties agenciaProperties, RelogioVetorial relogio, ContaStore contaStore) {
+    public StatusController(AgenciaProperties agenciaProperties, RelogioVetorial relogio, EstadoDuravel estado) {
         this.agenciaProperties = agenciaProperties;
         this.relogio = relogio;
-        this.contaStore = contaStore;
+        this.estado = estado;
     }
 
     // /health publico
@@ -33,6 +33,6 @@ public class StatusController {
     public Map<String, Object> status() {
         return Map.of(
                 "relogioVetorial", relogio.vetorAtual(),
-                "quantidadeContas", contaStore.getContas().size());
+                "quantidadeContas", estado.getContas().size());
     }
 }

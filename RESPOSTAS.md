@@ -100,3 +100,14 @@ Fila de auditoria. A fila-auditoria está ligada na exchange com o binding agenc
 ### Funcionalidade adicional
 
 Timeout configurável. O intervalo do heartbeat e o timeout das chamadas do Bully saem do código e vêm das variáveis de ambiente BULLY_HEARTBEAT_MS e BULLY_TIMEOUT_MS (padrão 3000 e 1000, igual ao roteiro). Escolhi por ser a mais simples e ajudar a ver o trade-off da pergunta 6.4. Para testar é só subir as agências com BULLY_HEARTBEAT_MS=1000 e BULLY_TIMEOUT_MS=500, conferir a linha [Bully] timeout=500ms, heartbeat=1000ms no terminal e derrubar a líder, a nova líder aparece mais rápido.
+
+---
+
+# Sprint 4
+
+### 5.10
+
+1. Sobrescrever direto apaga o conteúdo antigo antes de terminar de gravar o novo. Se a agência cair no meio fica um JSON pela metade, a agência não consegue ler e perde todas as contas, não só a última operação. Com o temporário, o fsync e o rename, no disco fica sempre o estado antigo inteiro ou o novo inteiro. No teste derrubei a agência 2 com kill no meio de vários depósitos, sobrou um estado-agencia-2.json.tmp no volume e, ao voltar, o saldo tinha todos os depósitos que responderam 200.
+2. As contas somem, o down remove o container e o disco dele vai junto, no up a agência começa com o mapa vazio. No meio de um 2PC o participante esqueceria o voto SIM e a reserva, o coordenador decide pelo commit contando com a promessa e o participante não sabe mais o que aplicar. Uma agência aplica a parte dela e a outra não, o dinheiro some ou aparece do nada e a atomicidade é quebrada.
+3. Sim. No cenário 2 da Parte D a agência 1 estava em [31,28,107], caiu e voltou em [0,3,0]. Um evento novo com [0,3,0] parece ter acontecido antes de um evento antigo com [31,28,107], a ordem fica invertida no log. Também atrapalha o offline do Sprint 3, o vetor pode repetir um valor antigo e um conflito passar sem ser detectado. Correção simples é salvar o vetor no mesmo arquivo de estado e carregar ao subir.
+4. O token só diz que quem chamou conhece o segredo, não diz qual agência é. Quem descobrir pode chamar qualquer rota de qualquer agência, ele passa em texto puro no HTTP, não expira e para trocar tem que mudar nas 3 ao mesmo tempo. Uma requisição capturada também pode ser repetida. O mais robusto é TLS mútuo, cada agência com o próprio certificado e tráfego criptografado, junto com uma rede privada para as rotas internas nem ficarem visíveis de fora.

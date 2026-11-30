@@ -14,6 +14,12 @@ public class AgenciaApplication {
             System.err.println("ERRO: variavel de ambiente RABBITMQ_URL nao definida.");
             System.exit(1);
         }
+        // Sem o segredo compartilhado as rotas internas (Bully e 2PC) ficariam abertas.
+        String tokenInterno = System.getenv("TOKEN_INTERNO");
+        if (tokenInterno == null || tokenInterno.isBlank()) {
+            System.err.println("ERRO: variavel de ambiente TOKEN_INTERNO nao definida.");
+            System.exit(1);
+        }
         SpringApplication.run(AgenciaApplication.class, args);
     }
 }

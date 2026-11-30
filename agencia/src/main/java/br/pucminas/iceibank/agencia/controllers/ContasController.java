@@ -1,6 +1,7 @@
 package br.pucminas.iceibank.agencia.controllers;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,8 @@ import br.pucminas.iceibank.agencia.service.CompararVetores;
 import br.pucminas.iceibank.agencia.service.CompararVetores.Relacao;
 import br.pucminas.iceibank.agencia.service.EventLogService;
 import br.pucminas.iceibank.agencia.service.RelogioVetorial;
-import br.pucminas.iceibank.agencia.store.ContaStore;
+import br.pucminas.iceibank.agencia.service.Saldo;
+import br.pucminas.iceibank.agencia.store.EstadoDuravel;
 
 @RestController
 @RequestMapping("/contas")
@@ -29,103 +31,123 @@ public class ContasController {
     private final AgenciaProperties agenciaProperties;
     private final RelogioVetorial relogio;
     private final EventLogService registro;
+    private final EstadoDuravel estado;
     private final Map<Integer, Conta> contas;
 
     public ContasController(AgenciaProperties agenciaProperties,
                              RelogioVetorial relogio,
                              EventLogService registro,
-                             ContaStore contaStore) {
+                             EstadoDuravel estado) {
         this.agenciaProperties = agenciaProperties;
         this.relogio = relogio;
         this.registro = registro;
-        this.contas = contaStore.getContas();
+        this.estado = estado;
+        this.contas = estado.getContas();
     }
 
     @PostMapping
     public ResponseEntity<?> criarConta(@RequestBody Map<String, Object> corpo) throws IOException {
-        int id = ((Number) corpo.get("id")).intValue();
-        String nomeAluno = (String) corpo.get("nomeAluno");
-        double saldoInicial = corpo.get("saldoInicial") != null ? ((Number) corpo.get("saldoInicial")).doubleValue() : 0;
-
-        int agenciaCorreta = agenciaProperties.agenciaResponsavel(id);
-        if (agenciaCorreta != agenciaProperties.getId()) {
+        // "titular" e o nome do campo no roteiro do Sprint 4; o front e o app usam "nomeAluno"
+        String nomeAluno = (String) (corpo.get("nomeAluno") != null ? corpo.get("nomeAluno") : corpo.get("titular"));
+        Object saldoInformado = corpo.getOrDefault("saldoInicial", 0);
+        if (nomeAluno == null || nomeAluno.isBlank()
+                || !(saldoInformado instanceof Number numero) || numero.doubleValue() < 0) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("erro", "Conta " + id + " não pertence à agência " + agenciaProperties.getId()
-                            + ". Ela deve ser criada na agência " + agenciaCorreta
-                            + " (porta " + agenciaProperties.portaDaAgencia(agenciaCorreta) + ")."));
+                    .body(Map.of("erro", "Informe titular e saldoInicial (número >= 0)."));
         }
-        if (contas.containsKey(id)) {
-            return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(Map.of("erro", "Conta já existe."));
+        double saldoInicial = numero.doubleValue();
+
+        synchronized (estado) {
+            int id = corpo.get("id") != null ? ((Number) corpo.get("id")).intValue() : proximoId();
+
+            int agenciaCorreta = agenciaProperties.agenciaResponsavel(id);
+            if (agenciaCorreta != agenciaProperties.getId()) {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of("erro", "Conta " + id + " não pertence à agência " + agenciaProperties.getId()
+                                + ". Ela deve ser criada na agência " + agenciaCorreta
+                                + " (porta " + agenciaProperties.portaDaAgencia(agenciaCorreta) + ")."));
+            }
+            if (contas.containsKey(id)) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(Map.of("erro", "Conta já existe."));
+            }
+
+            Conta conta = new Conta();
+            conta.setId(id);
+            conta.setNomeAluno(nomeAluno);
+            conta.setSaldo(saldoInicial);
+            contas.put(id, conta);
+            estado.salvar();
+
+            registro.registrar("CRIAR_CONTA", relogio.eventoLocal(), Map.of(
+                    "id", id,
+                    "nomeAluno", nomeAluno,
+                    "saldoInicial", saldoInicial));
+
+            return ResponseEntity.status(HttpStatus.CREATED).body(visao(conta));
         }
-
-        int[] ts = relogio.eventoLocal();
-        Conta conta = new Conta();
-        conta.setId(id);
-        conta.setNomeAluno(nomeAluno);
-        conta.setSaldo(saldoInicial);
-        contas.put(id, conta);
-
-        registro.registrar("CRIAR_CONTA", ts, Map.of(
-                "id", id,
-                "nomeAluno", nomeAluno,
-                "saldoInicial", saldoInicial));
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(conta);
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<?> consultarSaldo(@PathVariable("id") int id) {
-        Conta conta = contas.get(id);
-        if (conta == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("erro", "Conta não encontrada nesta agência."));
+        synchronized (estado) {
+            Conta conta = contas.get(id);
+            if (conta == null) {
+                return contaNaoEncontrada();
+            }
+            return ResponseEntity.ok(contaComVetor(conta));
         }
-        return ResponseEntity.ok(contaComVetor(conta));
     }
 
     @PostMapping("/{id}/depositar")
     public ResponseEntity<?> depositar(@PathVariable("id") int id, @RequestBody Map<String, Object> corpo) throws IOException {
-        Conta conta = contas.get(id);
-        if (conta == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("erro", "Conta não encontrada nesta agência."));
+        synchronized (estado) {
+            Conta conta = contas.get(id);
+            if (conta == null) {
+                return contaNaoEncontrada();
+            }
+            if (!(corpo.get("valor") instanceof Number numero) || numero.doubleValue() <= 0) {
+                return valorInvalido();
+            }
+            double valor = numero.doubleValue();
+
+            conta.setSaldo(conta.getSaldo() + valor);
+            estado.salvar();
+
+            registro.registrar("DEPOSITO", relogio.eventoLocal(), Map.of(
+                    "id", id,
+                    "valor", valor,
+                    "novoSaldo", conta.getSaldo()));
+
+            return ResponseEntity.ok(visao(conta));
         }
-        double valor = ((Number) corpo.get("valor")).doubleValue();
-
-        int[] ts = relogio.eventoLocal();
-        conta.setSaldo(conta.getSaldo() + valor);
-
-        registro.registrar("DEPOSITO", ts, Map.of(
-                "id", id,
-                "valor", valor,
-                "novoSaldo", conta.getSaldo()));
-
-        return ResponseEntity.ok(conta);
     }
 
     @PostMapping("/{id}/sacar")
     public ResponseEntity<?> sacar(@PathVariable("id") int id, @RequestBody Map<String, Object> corpo) throws IOException {
-        Conta conta = contas.get(id);
-        if (conta == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("erro", "Conta não encontrada nesta agência."));
+        synchronized (estado) {
+            Conta conta = contas.get(id);
+            if (conta == null) {
+                return contaNaoEncontrada();
+            }
+            if (!(corpo.get("valor") instanceof Number numero) || numero.doubleValue() <= 0) {
+                return valorInvalido();
+            }
+            double valor = numero.doubleValue();
+            if (Saldo.saldoDisponivel(conta) < valor) {
+                return saldoInsuficiente();
+            }
+
+            conta.setSaldo(conta.getSaldo() - valor);
+            estado.salvar();
+
+            registro.registrar("SAQUE", relogio.eventoLocal(), Map.of(
+                    "id", id,
+                    "valor", valor,
+                    "novoSaldo", conta.getSaldo()));
+
+            return ResponseEntity.ok(visao(conta));
         }
-        double valor = ((Number) corpo.get("valor")).doubleValue();
-        if (conta.getSaldo() < valor) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("erro", "Saldo insuficiente."));
-        }
-
-        int[] ts = relogio.eventoLocal();
-        conta.setSaldo(conta.getSaldo() - valor);
-
-        registro.registrar("SAQUE", ts, Map.of(
-                "id", id,
-                "valor", valor,
-                "novoSaldo", conta.getSaldo()));
-
-        return ResponseEntity.ok(conta);
     }
 
     /**
@@ -136,60 +158,89 @@ public class ContasController {
      */
     @PostMapping("/{id}/sincronizar")
     public ResponseEntity<?> sincronizar(@PathVariable("id") int id, @RequestBody Map<String, Object> corpo) throws IOException {
-        Conta conta = contas.get(id);
-        if (conta == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("erro", "Conta não encontrada nesta agência."));
-        }
-
-        int[] vetorConhecido = lerVetor(corpo.get("vetorConhecido"));
-        if (vetorConhecido == null || vetorConhecido.length != agenciaProperties.getNumeroAgencias()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("erro", "vetorConhecido inválido."));
-        }
-
-        int[] vetorAtual = relogio.vetorAtual();
-        if (CompararVetores.comparar(vetorConhecido, vetorAtual) != Relacao.IGUAIS) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
-                    "erro", "Conflito detectado: o estado da conta mudou desde a última sincronização do app.",
-                    "vetorConhecido", vetorConhecido,
-                    "vetorAtual", vetorAtual,
-                    "contaAtual", contaComVetor(conta)));
-        }
-
-        String tipo = (String) corpo.get("tipo");
-        double valor = ((Number) corpo.get("valor")).doubleValue();
-        int[] ts;
-        if ("DEPOSITO".equals(tipo)) {
-            ts = relogio.eventoLocal();
-            conta.setSaldo(conta.getSaldo() + valor);
-        } else if ("SAQUE".equals(tipo)) {
-            if (conta.getSaldo() < valor) {
-                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                        .body(Map.of("erro", "Saldo insuficiente."));
+        synchronized (estado) {
+            Conta conta = contas.get(id);
+            if (conta == null) {
+                return contaNaoEncontrada();
             }
-            ts = relogio.eventoLocal();
-            conta.setSaldo(conta.getSaldo() - valor);
-        } else {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("erro", "Tipo de operação pendente não suportado."));
+
+            int[] vetorConhecido = lerVetor(corpo.get("vetorConhecido"));
+            if (vetorConhecido == null || vetorConhecido.length != agenciaProperties.getNumeroAgencias()) {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of("erro", "vetorConhecido inválido."));
+            }
+
+            int[] vetorAtual = relogio.vetorAtual();
+            if (CompararVetores.comparar(vetorConhecido, vetorAtual) != Relacao.IGUAIS) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                        "erro", "Conflito detectado: o estado da conta mudou desde a última sincronização do app.",
+                        "vetorConhecido", vetorConhecido,
+                        "vetorAtual", vetorAtual,
+                        "contaAtual", contaComVetor(conta)));
+            }
+
+            String tipo = (String) corpo.get("tipo");
+            if (!(corpo.get("valor") instanceof Number numero) || numero.doubleValue() <= 0) {
+                return valorInvalido();
+            }
+            double valor = numero.doubleValue();
+            if ("DEPOSITO".equals(tipo)) {
+                conta.setSaldo(conta.getSaldo() + valor);
+            } else if ("SAQUE".equals(tipo)) {
+                if (Saldo.saldoDisponivel(conta) < valor) {
+                    return saldoInsuficiente();
+                }
+                conta.setSaldo(conta.getSaldo() - valor);
+            } else {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of("erro", "Tipo de operação pendente não suportado."));
+            }
+            estado.salvar();
+
+            registro.registrar("SINCRONIZACAO_OFFLINE", relogio.eventoLocal(), Map.of(
+                    "id", id,
+                    "tipo", tipo,
+                    "valor", valor,
+                    "novoSaldo", conta.getSaldo()));
+
+            return ResponseEntity.ok(contaComVetor(conta));
         }
-
-        registro.registrar("SINCRONIZACAO_OFFLINE", ts, Map.of(
-                "id", id,
-                "tipo", tipo,
-                "valor", valor,
-                "novoSaldo", conta.getSaldo()));
-
-        return ResponseEntity.ok(contaComVetor(conta));
     }
 
-    /** Conta + vetor atual, para o app saber a versao do estado que esta vendo. */
-    private Map<String, Object> contaComVetor(Conta conta) {
+    /** Ids das contas desta agencia: idAgencia, idAgencia+3, idAgencia+6... */
+    private int proximoId() {
+        if (contas.isEmpty()) {
+            return agenciaProperties.getId();
+        }
+        return Collections.max(contas.keySet()) + agenciaProperties.getNumeroAgencias();
+    }
+
+    private Map<String, Object> visao(Conta conta) {
         Map<String, Object> resposta = new LinkedHashMap<>();
         resposta.put("id", conta.getId());
         resposta.put("nomeAluno", conta.getNomeAluno());
         resposta.put("saldo", conta.getSaldo());
+        resposta.put("reservado", conta.getReservado());
+        resposta.put("disponivel", Saldo.saldoDisponivel(conta));
+        return resposta;
+    }
+
+    private static ResponseEntity<?> contaNaoEncontrada() {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Map.of("erro", "Conta não encontrada nesta agência."));
+    }
+
+    private static ResponseEntity<?> valorInvalido() {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("erro", "Valor inválido."));
+    }
+
+    private static ResponseEntity<?> saldoInsuficiente() {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(Map.of("erro", "Saldo insuficiente."));
+    }
+
+    /** Conta + vetor atual, para o app saber a versao do estado que esta vendo. */
+    private Map<String, Object> contaComVetor(Conta conta) {
+        Map<String, Object> resposta = visao(conta);
         resposta.put("vetorAtual", relogio.vetorAtual());
         return resposta;
     }

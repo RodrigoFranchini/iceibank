@@ -10,8 +10,8 @@ build/
 # Logs
 *.log
 
-# Dados gerados em tempo de execucao (logs de eventos das agencias)
-agencia/data/*.jsonl
+# Dados gerados em tempo de execucao (estado e logs de eventos das agencias)
+agencia/data/
 
 # Frontend (Parte G)
 node_modules/

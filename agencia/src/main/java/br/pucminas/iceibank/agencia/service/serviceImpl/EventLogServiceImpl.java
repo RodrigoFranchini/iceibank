@@ -21,7 +21,7 @@ public class EventLogServiceImpl implements EventLogService {
 
     public EventLogServiceImpl(AgenciaProperties agenciaProperties) throws IOException {
         this.nomeAgencia = "agencia-" + agenciaProperties.getId();
-        Path pastaDados = Paths.get("data");
+        Path pastaDados = Paths.get(agenciaProperties.getDataDir());
         Files.createDirectories(pastaDados);
         this.caminhoArquivo = pastaDados.resolve("eventos-" + nomeAgencia + ".jsonl");
     }

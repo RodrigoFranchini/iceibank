@@ -44,13 +44,27 @@ Topologia criada pelas agências ao subir:
 | Binding | `agencia.<id>.creditar` → `fila-agencia-<id>` | |
 | Fila (durável) | `fila-auditoria` | funcionalidade adicional, binding `agencia.#` |
 
-## Como rodar o backend
+## Como rodar o backend com Docker (Sprint 4)
+
+Crie um arquivo `.env` na raiz (não versionado) com o segredo das rotas
+internas, `TOKEN_INTERNO=troque-este-segredo`, e suba as 3 agências e o
+RabbitMQ:
+
+```bash
+docker compose up --build
+```
+
+Estado e logs de cada agência ficam no volume `dados-<id>`.
+`docker compose down` mantém os volumes; `docker compose down -v` apaga.
+
+## Como rodar o backend sem Docker
 
 Cada agência é o mesmo código, identificada por `--iceibank.id` (0, 1 ou 2).
 A porta é calculada automaticamente a partir do id. Em **cada** terminal:
 
 ```bash
 export RABBITMQ_URL="amqps://..."          # PowerShell: $env:RABBITMQ_URL="amqps://..."
+export TOKEN_INTERNO="troque-este-segredo"  # o mesmo nas 3 agencias
 cd agencia
 mvn spring-boot:run -Dspring-boot.run.arguments="--iceibank.id=0"   # porta 4000
 mvn spring-boot:run -Dspring-boot.run.arguments="--iceibank.id=1"   # porta 4001
@@ -95,13 +109,13 @@ Todas as rotas abaixo, exceto `/auth/login` e `/health`, exigem
 `GET /contas/{id}` também devolve `vetorAtual` (relógio vetorial da agência no
 momento da leitura), que o app guarda para sincronizar depois.
 
-Rotas do Bully (públicas, chamadas entre as agências e pelo app):
+Rotas internas (exigem o cabeçalho `x-token-interno`, exceto `GET /bully/lider`):
 
 | Método | Rota | Descrição |
 |---|---|---|
 | POST | `/bully/eleicao` | Recebe `{origemId, vetorEnvio}`; o 200 é o "OK" e a agência inicia a própria eleição |
 | POST | `/bully/coordenador` | Recebe `{liderId, vetorEnvio}` e passa a reconhecer essa líder |
-| GET | `/bully/lider` | `{idAgencia, liderAtual}` (`liderAtual` null = eleição em andamento) |
+| GET | `/bully/lider` | Pública (usada pelo app): `{idAgencia, liderAtual}` (`liderAtual` null = eleição em andamento) |
 
 A rota `/contas/{id}/creditar-remoto` do Sprint 1 foi removida: o crédito
 entre agências agora chega pela fila.
@@ -182,8 +196,8 @@ a agência N responde na porta 4000 + N e cada conta é consultada na agência
   (`CREDITO_REMOTO_FALHOU`) ou a publicação no broker falhar, o débito já
   aplicado na origem não é revertido, e a origem nem fica sabendo da falha no
   destino. É o problema que o Sprint 4 (2PC/Saga) resolve.
-- **Estado em memória:** contas e relógio vetorial vivem em memória. Ao
-  reiniciar, a agência perde as contas e o vetor volta para zero.
+- **Relógio vetorial em memória:** as contas são persistidas em disco, mas o
+  vetor volta para zero quando a agência reinicia.
 - **Conflito por agência, não por conta:** qualquer evento da agência (até de
   outra conta ou das mensagens do Bully) muda o vetor, então a sincronização
   offline pode recusar uma operação que não tinha conflito real.
@@ -194,8 +208,9 @@ a agência N responde na porta 4000 + N e cada conta é consultada na agência
 
 - Respostas e justificativas de design: [`RESPOSTAS.md`](RESPOSTAS.md)
 - Evidências de teste: [`evidencias/sprint1/`](evidencias/sprint1),
-  [`evidencias/sprint2/`](evidencias/sprint2) e
-  [`evidencias/sprint3/`](evidencias/sprint3)
+  [`evidencias/sprint2/`](evidencias/sprint2),
+  [`evidencias/sprint3/`](evidencias/sprint3) e
+  [`evidencias/sprint4/`](evidencias/sprint4)
 
 ## Nota de transparência: uso de IA
 

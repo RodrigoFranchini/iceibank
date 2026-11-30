@@ -16,23 +16,25 @@ import br.pucminas.iceibank.agencia.messaging.CreditoRemotoMessage;
 import br.pucminas.iceibank.agencia.messaging.MensageriaService;
 import br.pucminas.iceibank.agencia.service.EventLogService;
 import br.pucminas.iceibank.agencia.service.RelogioVetorial;
-import br.pucminas.iceibank.agencia.store.ContaStore;
+import br.pucminas.iceibank.agencia.store.EstadoDuravel;
 
 @RestController
 public class TransferenciasController {
 
+    private final EstadoDuravel estado;
     private final Map<Integer, Conta> contas;
     private final AgenciaProperties agenciaProperties;
     private final RelogioVetorial relogio;
     private final EventLogService registro;
     private final MensageriaService mensageria;
 
-    public TransferenciasController(ContaStore contaStore,
+    public TransferenciasController(EstadoDuravel estado,
                                      AgenciaProperties agenciaProperties,
                                      RelogioVetorial relogio,
                                      EventLogService registro,
                                      MensageriaService mensageria) {
-        this.contas = contaStore.getContas();
+        this.estado = estado;
+        this.contas = estado.getContas();
         this.agenciaProperties = agenciaProperties;
         this.relogio = relogio;
         this.registro = registro;

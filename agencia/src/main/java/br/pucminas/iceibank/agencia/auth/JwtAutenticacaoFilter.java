@@ -51,7 +51,9 @@ public class JwtAutenticacaoFilter extends OncePerRequestFilter {
     }
 
     private boolean rotaPublica(String caminho) {
-        return caminho.equals("/auth/login") || caminho.equals("/health") || caminho.startsWith("/bully/");
+        // /bully/ e /2pc/ nao usam JWT: sao protegidas pelo token interno (AutenticacaoInterna)
+        return caminho.equals("/auth/login") || caminho.equals("/health")
+                || caminho.startsWith("/bully/") || caminho.startsWith("/2pc/");
     }
 
     private void responderNaoAutorizado(HttpServletResponse resposta, String mensagem) throws IOException {

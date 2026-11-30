@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import br.pucminas.iceibank.agencia.entities.Conta;
 import br.pucminas.iceibank.agencia.service.EventLogService;
 import br.pucminas.iceibank.agencia.service.RelogioVetorial;
-import br.pucminas.iceibank.agencia.store.ContaStore;
+import br.pucminas.iceibank.agencia.store.EstadoDuravel;
 
 // Classe criada pela IA para consumir a fila da agencia e aplicar o credito remoto, substituindo a rota creditar-remoto do Sprint 1.
 
@@ -24,12 +24,12 @@ import br.pucminas.iceibank.agencia.store.ContaStore;
 @Component
 public class CreditoRemotoListener {
 
-    private final Map<Integer, Conta> contas;
+    private final EstadoDuravel estado;
     private final RelogioVetorial relogio;
     private final EventLogService registro;
 
-    public CreditoRemotoListener(ContaStore contaStore, RelogioVetorial relogio, EventLogService registro) {
-        this.contas = contaStore.getContas();
+    public CreditoRemotoListener(EstadoDuravel estado, RelogioVetorial relogio, EventLogService registro) {
+        this.estado = estado;
         this.relogio = relogio;
         this.registro = registro;
     }
@@ -39,8 +39,16 @@ public class CreditoRemotoListener {
         // Regra 3 do relogio vetorial: max com o vetor que veio na mensagem.
         int[] ts = relogio.aoReceber(mensagem.vetorEnvio());
 
-        Conta conta = contas.get(mensagem.idConta());
-        if (conta == null) {
+        boolean creditou = false;
+        synchronized (estado) {
+            Conta conta = estado.getContas().get(mensagem.idConta());
+            if (conta != null) {
+                conta.setSaldo(conta.getSaldo() + mensagem.valor());
+                estado.salvar();
+                creditou = true;
+            }
+        }
+        if (!creditou) {
             // So registra e retorna. Se lancasse excecao, o Spring devolveria a
             // mensagem para a fila (requeue) e ela voltaria para ca em loop infinito.
             registro.registrar("CREDITO_REMOTO_FALHOU", ts, Map.of(
@@ -51,7 +59,6 @@ public class CreditoRemotoListener {
             return;
         }
 
-        conta.setSaldo(conta.getSaldo() + mensagem.valor());
         registro.registrar("TRANSFERENCIA_CREDITO_REMOTO", ts, Map.of(
                 "idConta", mensagem.idConta(),
                 "valor", mensagem.valor(),

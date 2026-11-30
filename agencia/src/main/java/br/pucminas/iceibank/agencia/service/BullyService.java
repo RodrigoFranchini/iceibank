@@ -1,7 +1,6 @@
 package br.pucminas.iceibank.agencia.service;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -60,6 +59,7 @@ public class BullyService {
     private final RelogioVetorial relogio;
     private final EventLogService eventLog;
 
+    private final ClienteInterno clienteInterno;
     private final HttpClient clienteHttp;
     private final ObjectMapper mapeadorJson = new ObjectMapper();
 
@@ -86,6 +86,7 @@ public class BullyService {
     });
 
     public BullyService(AgenciaProperties agenciaProperties, RelogioVetorial relogio, EventLogService eventLog,
+                        ClienteInterno clienteInterno,
                         @Value("${iceibank.bully.timeout-ms}") long timeoutMs,
                         @Value("${iceibank.bully.intervalo-heartbeat-ms}") long intervaloHeartbeatMs) {
         this.timeoutMs = timeoutMs;
@@ -96,6 +97,7 @@ public class BullyService {
         this.agenciaProperties = agenciaProperties;
         this.relogio = relogio;
         this.eventLog = eventLog;
+        this.clienteInterno = clienteInterno;
     }
 
     /** Equivalente ao callback do app.listen: ao subir, ja dispara uma eleicao e liga o heartbeat. */
@@ -157,9 +159,19 @@ public class BullyService {
     }
 
     public void receberCoordenador(int liderId, int[] vetorRecebido) {
+        int[] vetor = relogio.aoReceber(vetorRecebido);
+        int meuId = agenciaProperties.getId();
+        // Regra do Bully: um lider com id MENOR que o meu nao vale. Isso acontece
+        // quando uma agencia sobe antes das outras e se autoproclama lider. Em vez
+        // de aceitar, disputo a lideranca (e vou vencer, pois meu id e maior).
+        if (liderId < meuId) {
+            registrar("LIDER_MENOR_REJEITADO", vetor, Map.of("liderId", liderId, "agencia", meuId));
+            executorEleicao.submit(this::iniciarEleicao);
+            return;
+        }
         liderAtual.set(liderId);
-        registrar("LIDER_ANUNCIADO", relogio.aoReceber(vetorRecebido),
-                Map.of("liderId", liderId, "agencia", agenciaProperties.getId()));
+        registrar("LIDER_ANUNCIADO", vetor,
+                Map.of("liderId", liderId, "agencia", meuId));
     }
 
     /** Lider conhecido por esta agencia, ou null se ainda nao ha. */
@@ -179,7 +191,7 @@ public class BullyService {
             return;
         }
 
-        HttpRequest requisicao = HttpRequest.newBuilder(urlDaAgencia(lider, "/bully/lider"))
+        HttpRequest requisicao = clienteInterno.requisicao(lider, "/bully/lider")
                 .timeout(Duration.ofMillis(timeoutMs))
                 .GET()
                 .build();
@@ -211,7 +223,7 @@ public class BullyService {
     /** POST em outra agencia; true somente se ela respondeu 2xx dentro do timeout. */
     private boolean postar(int idAgencia, String caminho, Map<String, Object> corpo) {
         try {
-            HttpRequest requisicao = HttpRequest.newBuilder(urlDaAgencia(idAgencia, caminho))
+            HttpRequest requisicao = clienteInterno.requisicao(idAgencia, caminho)
                     .timeout(Duration.ofMillis(timeoutMs))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapeadorJson.writeValueAsString(corpo)))
@@ -233,10 +245,6 @@ public class BullyService {
             Thread.currentThread().interrupt();
             return false;
         }
-    }
-
-    private URI urlDaAgencia(int idAgencia, String caminho) {
-        return URI.create("http://localhost:" + agenciaProperties.portaDaAgencia(idAgencia) + caminho);
     }
 
     /** Falha ao gravar o log nao pode derrubar a eleicao: apenas avisa no stderr. */
