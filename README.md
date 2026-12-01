@@ -115,6 +115,9 @@ Rotas internas (exigem o cabeçalho `x-token-interno`, exceto `GET /bully/lider`
 |---|---|---|
 | POST | `/bully/eleicao` | Recebe `{origemId, vetorEnvio}`; o 200 é o "OK" e a agência inicia a própria eleição |
 | POST | `/bully/coordenador` | Recebe `{liderId, vetorEnvio}` e passa a reconhecer essa líder |
+| POST | `/2pc/preparar` | Fase 1: recebe `{txId, operacao, coordenador}` e vota SIM (reservando o valor do débito) ou NAO |
+| POST | `/2pc/decidir` | Fase 2: recebe `{txId, decisao}` e aplica (COMMIT) ou descarta (ABORT) |
+| GET | `/2pc/transacoes` | Estado das transações gravado nesta agência |
 | GET | `/bully/lider` | Pública (usada pelo app): `{idAgencia, liderAtual}` (`liderAtual` null = eleição em andamento) |
 
 A rota `/contas/{id}/creditar-remoto` do Sprint 1 foi removida: o crédito
