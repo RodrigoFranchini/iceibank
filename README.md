@@ -101,7 +101,7 @@ Todas as rotas abaixo, exceto `/auth/login` e `/health`, exigem
 | GET | `/contas/{id}` | Consulta saldo |
 | POST | `/contas/{id}/depositar` | Depósito |
 | POST | `/contas/{id}/sacar` | Saque |
-| POST | `/transferencias` | Transferência (local ou entre agências) |
+| POST | `/transferencias` | Transferência (2PC), em qualquer agência |
 | POST | `/contas/{id}/sincronizar` | Aplica operação feita offline pelo app (409 se o vetor mudou) |
 | GET | `/health` | Health-check público (id da agência + status) |
 | GET | `/status` | Health-check protegido (relógio vetorial + total de contas) |
@@ -117,25 +117,30 @@ Rotas internas (exigem o cabeçalho `x-token-interno`, exceto `GET /bully/lider`
 | POST | `/bully/coordenador` | Recebe `{liderId, vetorEnvio}` e passa a reconhecer essa líder |
 | POST | `/2pc/preparar` | Fase 1: recebe `{txId, operacao, coordenador}` e vota SIM (reservando o valor do débito) ou NAO |
 | POST | `/2pc/decidir` | Fase 2: recebe `{txId, decisao}` e aplica (COMMIT) ou descarta (ABORT) |
+| POST | `/2pc/coordenar` | Pede para a líder coordenar uma transferência (409 se não for a líder) |
+| GET | `/2pc/status/{txId}` | Decisão da transação, para participante em dúvida |
 | GET | `/2pc/transacoes` | Estado das transações gravado nesta agência |
 | GET | `/bully/lider` | Pública (usada pelo app): `{idAgencia, liderAtual}` (`liderAtual` null = eleição em andamento) |
 
 A rota `/contas/{id}/creditar-remoto` do Sprint 1 foi removida: o crédito
 entre agências agora chega pela fila.
 
-## Transferência entre agências (Sprint 2)
+## Transferência (Sprint 4: Two-Phase Commit)
 
-1. A agência de origem debita a conta (evento local no relógio vetorial).
-2. Incrementa o relógio (`aoEnviar`) e publica `CreditoRemotoMessage`
-   (`idConta`, `valor`, `vetorEnvio`, `origemAgencia`) na exchange
-   `iceibank.eventos`, com routing key `agencia.<destino>.creditar`.
-3. Responde **200 = mensagem publicada** (não "crédito aplicado").
-4. A agência de destino consome da sua fila, aplica `aoReceber(vetorEnvio)` e
-   credita a conta (`TRANSFERENCIA_CREDITO_REMOTO`) ou, se a conta não
-   existir, registra `CREDITO_REMOTO_FALHOU`.
+1. Qualquer agência recebe `POST /transferencias` e encaminha para a líder
+   eleita pelo Bully, que é a coordenadora (`/2pc/coordenar`).
+2. **Votação:** a coordenadora pergunta às agências do débito e do crédito
+   (`/2pc/preparar`). Quem vota SIM grava a promessa em disco; no débito o
+   valor fica reservado. Sem resposta em 2s conta como NAO.
+3. **Decisão:** COMMIT só se todos votaram SIM. A decisão é gravada em disco
+   antes de ser enviada (`/2pc/decidir`) e reenviada a cada 3s até todos
+   confirmarem.
+4. **Recuperação:** ao subir, a coordenadora aborta as transações sem decisão
+   (aborto presumido); o participante em dúvida consulta `/2pc/status/{txId}`
+   a cada 3s.
 
-Se a agência de destino estiver fora do ar, a mensagem fica retida na fila
-dela (durável, mensagem persistente) e é entregue quando ela voltar.
+Respostas: `200` (COMMIT), `422` (ABORT, com os motivos) e `503` (sem líder ou
+coordenadora inacessível).
 
 ## Linha do tempo unificada
 
@@ -154,8 +159,8 @@ mvn spring-boot:run -Dspring-boot.run.main-class=br.pucminas.iceibank.agencia.Me
 Ao subir, cada agência inicia uma eleição (Bully): pergunta às agências de id
 maior; se nenhuma responder em 1s ela vira líder e anuncia a todas. A cada 3s
 o heartbeat consulta `/bully/lider` na líder; se ela não responder, a agência
-registra `LIDER_NAO_RESPONDEU` e inicia nova eleição. A líder ainda é só
-informativa (vai coordenar o 2PC no Sprint 4).
+registra `LIDER_NAO_RESPONDEU` e inicia nova eleição. A líder era só
+informativa no Sprint 3 e coordena o 2PC a partir do Sprint 4.
 
 Funcionalidade adicional: os dois tempos são configuráveis por variável de
 ambiente (o terminal mostra `[Bully] timeout=...ms, heartbeat=...ms` ao subir):
@@ -195,10 +200,8 @@ a agência N responde na porta 4000 + N e cada conta é consultada na agência
 
 ## Limitações conhecidas
 
-- **Débito sem compensação:** se o crédito falhar no destino
-  (`CREDITO_REMOTO_FALHOU`) ou a publicação no broker falhar, o débito já
-  aplicado na origem não é revertido, e a origem nem fica sabendo da falha no
-  destino. É o problema que o Sprint 4 (2PC/Saga) resolve.
+- **Bloqueio do 2PC:** se a coordenadora cair depois dos votos SIM, o valor
+  fica reservado até ela voltar.
 - **Relógio vetorial em memória:** as contas são persistidas em disco, mas o
   vetor volta para zero quando a agência reinicia.
 - **Conflito por agência, não por conta:** qualquer evento da agência (até de

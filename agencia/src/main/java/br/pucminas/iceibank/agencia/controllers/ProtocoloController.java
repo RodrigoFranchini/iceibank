@@ -8,6 +8,7 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import br.pucminas.iceibank.agencia.config.AgenciaProperties;
 import br.pucminas.iceibank.agencia.entities.Operacao;
 import br.pucminas.iceibank.agencia.service.BullyService;
+import br.pucminas.iceibank.agencia.service.CoordenadorService;
 import br.pucminas.iceibank.agencia.service.ParticipanteService;
 import br.pucminas.iceibank.agencia.service.RelogioVetorial;
 import br.pucminas.iceibank.agencia.store.EstadoDuravel;
@@ -36,15 +38,17 @@ public class ProtocoloController {
 
     private final BullyService bullyService;
     private final ParticipanteService participante;
+    private final CoordenadorService coordenador;
     private final EstadoDuravel estado;
     private final RelogioVetorial relogio;
     private final AgenciaProperties agenciaProperties;
 
     public ProtocoloController(BullyService bullyService, ParticipanteService participante,
-                               EstadoDuravel estado, RelogioVetorial relogio,
+                               CoordenadorService coordenador, EstadoDuravel estado, RelogioVetorial relogio,
                                AgenciaProperties agenciaProperties) {
         this.bullyService = bullyService;
         this.participante = participante;
+        this.coordenador = coordenador;
         this.estado = estado;
         this.relogio = relogio;
         this.agenciaProperties = agenciaProperties;
@@ -84,6 +88,11 @@ public class ProtocoloController {
         Map<String, Object> resposta = participante.decidir(pedido.txId(), pedido.decisao(), pedido.vetorEnvio());
         return ResponseEntity.status(resposta.containsKey("erro") ? HttpStatus.CONFLICT : HttpStatus.OK)
                 .body(resposta);
+    }
+
+    @GetMapping("/2pc/status/{txId}")
+    public ResponseEntity<?> status(@PathVariable("txId") String txId) {
+        return ResponseEntity.ok(coordenador.statusDe(txId));
     }
 
     @GetMapping("/2pc/transacoes")
