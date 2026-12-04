@@ -142,6 +142,13 @@ entre agências agora chega pela fila.
 Respostas: `200` (COMMIT), `422` (ABORT, com os motivos) e `503` (sem líder ou
 coordenadora inacessível).
 
+Estado das transações em cada agência (com as 3 no ar):
+
+```bash
+cd agencia
+TOKEN_INTERNO=troque-este-segredo mvn -q spring-boot:run -Dspring-boot.run.main-class=br.pucminas.iceibank.agencia.Transacoes
+```
+
 ## Linha do tempo unificada
 
 Depois de gerar eventos com as agências, para mesclar os

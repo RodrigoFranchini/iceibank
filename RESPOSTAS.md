@@ -229,3 +229,29 @@ Antes dos cenários as contas 0, 1 e 2 (uma em cada agência) estavam com 890, 1
 2. De disponibilidade (liveness). Nenhuma regra de segurança foi quebrada, ninguém aplicou um lado sem o outro, a soma continuou a mesma e o valor não pode ser gasto duas vezes. O que falta é progresso, a transação não termina enquanto o coordenador não voltar. O 2PC escolhe ficar parado em vez de arriscar uma decisão errada.
 3. O resultado está certo, mas não é aceitável o cliente não saber, ele pode repetir e transferir duas vezes. A API poderia devolver o txId assim que a transação começa e ter uma rota pública para consultar se deu COMMIT, ABORT ou ainda está em andamento, que é o comprovante por txId da Parte F. Também ajuda o cliente mandar uma chave de idempotência, para a repetição devolver a mesma transação em vez de criar outra.
 4. Só a líder antiga quando voltar, os participantes perguntam para o coordenador gravado na transação e não para a líder atual. O código não cobre esse caso e foi o que apareceu no cenário 5, a agência 1 virou líder e coordenou transferências novas, mas a antiga ficou presa até a agência 2 voltar. A nova líder não pode nem presumir ABORT porque a antiga pode ter gravado COMMIT antes de cair. Se o disco da antiga se perder fica preso para sempre. Faltaria replicar o registro de decisões em mais agências, com consenso (Paxos/Raft), para a nova líder ler a decisão e terminar a transação.
+
+### 9.2
+
+1. Depois da transferência a agência 2 (líder) mostra a transação como coordenador, com estado=CONCLUIDA e decisao=COMMIT. As agências 0 e 1 mostram a mesma transação como participante, o DEBITO da conta 0 e o CREDITO da conta 1, as duas com estado=COMMITADO. A transferência de 10 feita durante o bloqueio aparece como coordenador na agência 1, que era a líder naquele momento.
+2. No bloqueio os dois participantes ficam em PREPARADO e a agência 2 aparece como fora do ar, o estado dela está só no disco (PREPARANDO, sem decisão). Quando ela volta aparece CONCLUIDA com decisao=ABORT e os participantes passam para ABORTADO.
+
+Trecho da saída depois de todos os cenários:
+
+```
+=== Agência 0 (http://localhost:4000) ===
+  [participante] 91e0d6a9  DEBITO conta 0 valor 100.0  estado=COMMITADO
+  [participante] eb5fe601  DEBITO conta 0 valor 100.0  estado=ABORTADO
+
+=== Agência 1 (http://localhost:4001) ===
+  [coordenador] a3db2e96  estado=CONCLUIDA  decisao=COMMIT
+  [participante] 91e0d6a9  CREDITO conta 1 valor 100.0  estado=COMMITADO
+
+=== Agência 2 (http://localhost:4002) ===
+  [coordenador] 91e0d6a9  estado=CONCLUIDA  decisao=COMMIT
+  [coordenador] eb5fe601  estado=CONCLUIDA  decisao=ABORT
+```
+
+### 9.3
+
+1. Sim, o arquivo inteiro é regravado a cada mudança, então quanto mais transações antigas mais lenta fica cada operação, além do disco e da memória. O coordenador pode apagar uma transação só depois de CONCLUIDA, com todos confirmados, e após um prazo (30 dias por exemplo, arquivando em outro lugar para auditoria). O cuidado é nunca apagar um COMMIT que alguém ainda não confirmou, porque para uma transação desconhecida o status responde ABORT e o participante em dúvida desfaria uma parte do que já foi aplicado na outra. O participante só pode apagar o que já está COMMITADO ou ABORTADO e depois de um prazo, senão um preparar repetido seria tratado como novo e um COMMIT repetido responderia transação desconhecida. PREPARADO nunca pode ser apagado.
+2. Quando as agências têm relógios diferentes ou a ordem no horário engana. No cenário 2 o 2PC_VOTO_SIM da agência 1 é 22:00:07.743 com [31,28,107] e o 2PC_DECISAO_ABORT da agência 2 é 22:00:08.126 com [39,25,110]. Pelo horário parece que a coordenadora recebeu o SIM e mesmo assim abortou. Pelo vetor os dois são concorrentes (28 > 25 e 39 > 31), a coordenadora decidiu sem saber do voto porque a agência caiu antes de responder. Só vale para eventos antes da queda, porque o vetor volta a zero quando a agência reinicia.
