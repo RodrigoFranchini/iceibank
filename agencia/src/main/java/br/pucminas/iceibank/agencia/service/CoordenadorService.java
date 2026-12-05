@@ -49,6 +49,7 @@ public class CoordenadorService {
     private final EstadoDuravel estado;
     private final ClienteInterno clienteInterno;
     private final Falhas falhas;
+    private final EventosNuvem eventosNuvem;
 
     private final ObjectMapper mapeadorJson = new ObjectMapper();
 
@@ -62,13 +63,15 @@ public class CoordenadorService {
     });
 
     public CoordenadorService(AgenciaProperties agenciaProperties, RelogioVetorial relogio, EventLogService registro,
-                              EstadoDuravel estado, ClienteInterno clienteInterno, Falhas falhas) {
+                              EstadoDuravel estado, ClienteInterno clienteInterno, Falhas falhas,
+                              EventosNuvem eventosNuvem) {
         this.agenciaProperties = agenciaProperties;
         this.relogio = relogio;
         this.registro = registro;
         this.estado = estado;
         this.clienteInterno = clienteInterno;
         this.falhas = falhas;
+        this.eventosNuvem = eventosNuvem;
     }
 
     /**
@@ -125,6 +128,8 @@ public class CoordenadorService {
             estado.salvar();
         }
         registro.registrar("2PC_DECISAO_" + coord.getDecisao(), relogio.eventoLocal(), Map.of("txId", txId));
+        // Parte F: avisa a nuvem (melhor esforco, fora do caminho critico)
+        eventosNuvem.publicarDecisao(coord);
         falhas.falhar("coordenador-apos-decidir");
 
         // FASE 2: comunica a decisao a todos

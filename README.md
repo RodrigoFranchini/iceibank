@@ -57,6 +57,57 @@ docker compose up --build
 Estado e logs de cada agência ficam no volume `dados-<id>`.
 `docker compose down` mantém os volumes; `docker compose down -v` apaga.
 
+## Nuvem local com LocalStack (Sprint 4, Parte F)
+
+A líder publica o resultado de cada transferência num tópico SNS (só se
+`SNS_TOPIC_ARN` estiver definido). O caminho é SNS → fila SQS → Lambda
+`gerar-comprovante`, que grava o comprovante no S3 e um índice no DynamoDB. A
+Lambda `consultar-comprovante`, atrás de um API Gateway, devolve o comprovante
+pelo `txId`. As duas funções são em Java, em `serverless/`.
+
+1. Complete o `.env` usando o [`.env.example`](.env.example) como modelo
+   (`LOCALSTACK_AUTH_TOKEN` e `SNS_TOPIC_ARN`).
+2. Gere o pacote das funções (`serverless/build/comprovantes.jar`):
+
+```bash
+mvn -q -f serverless/pom.xml package
+```
+
+3. Suba tudo, incluindo o LocalStack, e confira a saúde dele:
+
+```bash
+docker compose --profile nuvem up --build -d
+```
+
+```bash
+curl http://localhost:4566/_localstack/health
+```
+
+4. Crie os recursos (a cada vez que o LocalStack subir, porque ele não guarda
+   estado):
+
+```bash
+docker compose exec localstack sh /scripts/init.sh
+```
+
+5. Depois de uma transferência, confira o resultado:
+
+```bash
+docker compose exec localstack awslocal s3 ls s3://iceibank-comprovantes/comprovantes/
+```
+
+```bash
+docker compose exec localstack awslocal dynamodb scan --table-name comprovantes
+```
+
+```bash
+curl http://localhost:4566/_aws/execute-api/comprovantes/dev/comprovantes/<txId>
+```
+
+A primeira execução de cada Lambda demora alguns segundos (partida a frio do
+Java). Se o LocalStack estiver fora do ar, a transferência conclui do mesmo
+jeito e a líder registra `NUVEM_PUBLICACAO_FALHOU`.
+
 ## Como rodar o backend sem Docker
 
 Cada agência é o mesmo código, identificada por `--iceibank.id` (0, 1 ou 2).
@@ -214,6 +265,9 @@ a agência N responde na porta 4000 + N e cada conta é consultada na agência
 - **Conflito por agência, não por conta:** qualquer evento da agência (até de
   outra conta ou das mensagens do Bully) muda o vetor, então a sincronização
   offline pode recusar uma operação que não tinha conflito real.
+- **Comprovante pode se perder:** se a nuvem estiver fora do ar, ou se a
+  líder cair entre gravar a decisão e publicar o evento, o comprovante daquela
+  transferência não é gerado (não há outbox).
 - **Testes gravam em `data/`:** o `mvn test` sobe a aplicação, que já inicia
   uma eleição e grava eventos em `data/eventos-agencia-0.jsonl`.
 

@@ -13,6 +13,9 @@ build/
 # Dados gerados em tempo de execucao (estado e logs de eventos das agencias)
 agencia/data/
 
+# Arquivos gerados para as funcoes serverless
+serverless/build/
+
 # Frontend (Parte G)
 node_modules/
 dist/
