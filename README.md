@@ -104,6 +104,13 @@ docker compose exec localstack awslocal dynamodb scan --table-name comprovantes
 curl http://localhost:4566/_aws/execute-api/comprovantes/dev/comprovantes/<txId>
 ```
 
+Mensagens que a Lambda não consegue processar 3 vezes vão para a fila
+`comprovantes-dlq` (funcionalidade adicional do Sprint 4), para inspeção:
+
+```bash
+docker compose exec localstack awslocal sqs receive-message --queue-url http://localhost:4566/000000000000/comprovantes-dlq
+```
+
 A primeira execução de cada Lambda demora alguns segundos (partida a frio do
 Java). Se o LocalStack estiver fora do ar, a transferência conclui do mesmo
 jeito e a líder registra `NUVEM_PUBLICACAO_FALHOU`.

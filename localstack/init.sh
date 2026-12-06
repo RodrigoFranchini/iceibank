@@ -10,7 +10,13 @@ PACOTE=fileb:///serverless/comprovantes.jar
 
 echo "Criando topico SNS, fila SQS e a inscricao entre eles..."
 awslocal sns create-topic --name iceibank-transferencias-concluidas
-awslocal sqs create-queue --queue-name comprovantes
+# Funcionalidade adicional: dead-letter queue. Mensagem que falha 3 vezes sai da
+# fila principal e vai para comprovantes-dlq, para inspecao, em vez de voltar para sempre.
+awslocal sqs create-queue --queue-name comprovantes-dlq
+cat > /tmp/fila-comprovantes.json <<JSON
+{"RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:$REGIAO:$CONTA:comprovantes-dlq\",\"maxReceiveCount\":\"3\"}"}
+JSON
+awslocal sqs create-queue --queue-name comprovantes --attributes file:///tmp/fila-comprovantes.json
 awslocal sns subscribe \
   --topic-arn arn:aws:sns:$REGIAO:$CONTA:iceibank-transferencias-concluidas \
   --protocol sqs \
